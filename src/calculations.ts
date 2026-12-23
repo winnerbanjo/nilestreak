@@ -9,6 +9,7 @@ export type Sale = {
   plan: 'Starter' | 'Growth' | 'Premium' | 'Other';
   reference?: string;
   createdAt: string;
+  updatedAt?: string;
 };
 export type Settings = { startDate: string; targetDate: string };
 export type DashboardStats = {
