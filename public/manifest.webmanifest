@@ -1,0 +1,23 @@
+{
+  "name": "Nile: Road to \u20a610M",
+  "short_name": "Nile",
+  "description": "A private sales tracker for your road to \u20a610 million.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f9f7",
+  "theme_color": "#0d583f",
+  "icons": [
+    {
+      "src": "/nile-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/nile-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

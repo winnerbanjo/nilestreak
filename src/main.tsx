@@ -1,0 +1,102 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Activity, ArrowDownToLine, ArrowUpFromLine, CalendarDays, Check, ChevronLeft, ChevronRight, Flame, Pencil, Plus, Sparkles, Target, Trash2, X } from 'lucide-react';
+import { calculateDashboard, lagosToday, money, MILESTONES, TARGET, type Sale, type Settings } from './calculations';
+import { currentYearDefaults, readSaved, writeSaved } from './storage';
+import './style.css';
+
+const today = () => lagosToday();
+const defaults: Settings = currentYearDefaults(Number(today().slice(0, 4)));
+type Saved = { sales: Sale[]; settings: Settings; celebrated?: number[] };
+const dateLabel = (date: string, options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' }) => new Intl.DateTimeFormat('en-NG', options).format(new Date(`${date}T12:00:00Z`));
+const currency = (n: number) => `₦${money(n)}`;
+const shortCurrency = (n: number) => `₦${money(n, true)}`;
+function download(name: string, contents: string, type: string) {
+  const url = URL.createObjectURL(new Blob([contents], { type }));
+  const a = document.createElement('a'); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
+}
+function App() {
+  const [saved, setSaved] = useState<Saved>(() => readSaved(localStorage, defaults));
+  const [modal, setModal] = useState<'add' | 'edit' | null>(null);
+  const [editing, setEditing] = useState<Sale | null>(null);
+  const [toast, setToast] = useState('');
+  const [month, setMonth] = useState(() => today().slice(0, 7));
+  const fileRef = useRef<HTMLInputElement>(null);
+  const stats = useMemo(() => calculateDashboard(saved.sales, saved.settings, today()), [saved.sales, saved.settings]);
+  const eligible = useMemo(() => saved.sales.filter(s => s.date >= saved.settings.startDate && s.date <= saved.settings.targetDate).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)), [saved.sales, saved.settings]);
+
+  useEffect(() => { writeSaved(localStorage, saved); }, [saved]);
+  useEffect(() => {
+    const reached = MILESTONES.filter(m => stats.collected >= m && !(saved.celebrated ?? []).includes(m));
+    if (reached.length) {
+      const milestone = reached[reached.length - 1];
+      setToast(milestone === TARGET ? '₦10M reached. What a journey.' : `${currency(milestone)} milestone reached`);
+      setSaved(s => ({ ...s, celebrated: [...(s.celebrated ?? []), ...reached] }));
+    }
+  }, [stats.collected]);
+  useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(''), 3600); return () => clearTimeout(timer); }, [toast]);
+
+  function saveSale(sale: Sale) {
+    const isEditing = saved.sales.some(s => s.id === sale.id);
+    if (isEditing && !window.confirm('Save these changes to the sale?')) return;
+    const reference = sale.reference?.trim().toLowerCase();
+    const duplicate = reference && saved.sales.some(s => s.id !== sale.id && s.reference?.trim().toLowerCase() === reference);
+    if (duplicate) { setToast('That payment reference is already saved'); return; }
+    const next = saved.sales.some(s => s.id === sale.id) ? saved.sales.map(s => s.id === sale.id ? sale : s) : [...saved.sales, sale];
+    setSaved(s => ({ ...s, sales: next }));
+    setModal(null); setEditing(null);
+  }
+  function removeSale(sale: Sale) {
+    if (!window.confirm(`Delete this ${currency(sale.amount)} sale${sale.business ? ` from ${sale.business}` : ''}?`)) return;
+    setSaved(s => ({ ...s, sales: s.sales.filter(x => x.id !== sale.id) }));
+  }
+  function exportJson() { download(`nile-backup-${today()}.json`, JSON.stringify({ app: 'Nile: Road to ₦10M', version: 1, exportedAt: new Date().toISOString(), ...saved }, null, 2), 'application/json'); }
+  function exportCsv() {
+    const rows = [['Date', 'Amount (NGN)', 'Business', 'Plan', 'Reference'], ...eligible.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(s => [s.date, String(s.amount), s.business ?? '', s.plan, s.reference ?? ''])];
+    const csv = rows.map(row => row.map(v => `"${v.replaceAll('"', '""')}"`).join(',')).join('\n');
+    download(`nile-sales-${today()}.csv`, csv, 'text/csv;charset=utf-8');
+  }
+  async function importJson(file?: File) {
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text()) as Partial<Saved>;
+      if (!Array.isArray(data.sales) || !data.settings || typeof data.settings.startDate !== 'string' || typeof data.settings.targetDate !== 'string') throw new Error('format');
+      if (!data.sales.every(s => typeof s.id === 'string' && Number.isFinite(s.amount) && typeof s.date === 'string')) throw new Error('sales');
+      if (!window.confirm(`Import ${data.sales.length} sales and replace the current local data?`)) return;
+      setSaved({ sales: data.sales, settings: data.settings, celebrated: data.celebrated ?? [] }); setToast('Backup imported');
+    } catch { setToast('Could not read that Nile backup'); }
+    if (fileRef.current) fileRef.current.value = '';
+  }
+  function updateSettings(patch: Partial<Settings>) {
+    setSaved(s => ({ ...s, settings: { ...s.settings, ...patch } }));
+  }
+
+  return <div className="app-shell">
+    <header className="topbar"><a className="brand" href="#top" aria-label="Nile home"><span className="brand-mark">N</span><span>NILE<span className="brand-dot">.</span></span></a><div className="top-actions"><span className="private-label"><span className="privacy-dot"/> Private tracker</span><div className="menu-wrap"><button className="icon-button" aria-label="Data options" onClick={exportJson}><ArrowDownToLine size={18}/></button><button className="icon-button" aria-label="Export sales CSV" onClick={exportCsv}><span className="csv-icon">CSV</span></button><button className="icon-button" aria-label="Import backup" onClick={()=>fileRef.current?.click()}><ArrowUpFromLine size={18}/></button><input ref={fileRef} hidden type="file" accept=".json,application/json" onChange={e=>importJson(e.target.files?.[0])}/></div></div></header>
+    <main id="top" className="main-content">
+      <section className="intro-row"><div><div className="eyebrow"><span className="eyebrow-line"/> YOUR SALES CHALLENGE</div><h1>Road to <span>₦10M</span></h1><p className="subtitle">Every sale moves us forward. Keep the momentum.</p></div><button className="add-button" onClick={()=>{setEditing(null);setModal('add')}}><Plus size={19} strokeWidth={2.4}/> Add sale</button></section>
+      <section className="hero-card"><div className="hero-top"><div><div className="hero-label">TOTAL COLLECTED</div><div className="hero-total">{currency(stats.collected)}</div><div className="hero-target">of {currency(TARGET)} goal</div></div><div className="remaining-box"><span className="remaining-icon"><Target size={17}/></span><span><small>STILL TO GO</small><strong>{currency(stats.remaining)}</strong></span></div></div><div className="progress-block"><div className="progress-meta"><span><b>{stats.progress.toFixed(1)}%</b> complete</span><span>{currency(TARGET)} target</span></div><div className="progress-track"><div className="progress-fill" style={{width:`${stats.progress}%`}}/></div><div className="milestone-row">{MILESTONES.map((m,i)=><span key={m} className={`milestone ${stats.collected>=m?'reached':''}`} title={currency(m)}><i>{stats.collected>=m?<Check size={10}/>:null}</i><small>{['1M','2.5M','5M','7.5M','10M'][i]}</small></span>)}</div></div></section>
+      <section className="stat-grid"><article className="stat-card"><div className="stat-heading"><span className="stat-icon green"><CalendarDays size={17}/></span><span>DAYS LEFT</span></div><strong>{stats.daysRemaining}</strong><p>days in your challenge</p></article><article className="stat-card"><div className="stat-heading"><span className="stat-icon amber"><Activity size={17}/></span><span>DAILY PACE</span></div><strong className="stat-money">{shortCurrency(stats.dailyRequired)}</strong><p>to stay on track</p></article><article className="stat-card"><div className="stat-heading"><span className="stat-icon blue"><Check size={17}/></span><span>PAYMENTS</span></div><strong>{stats.payments}</strong><p>successful sales</p></article><article className="stat-card"><div className="stat-heading"><span className="stat-icon orange"><Flame size={17}/></span><span>SALE STREAK</span></div><strong>{stats.currentStreak}<em> days</em></strong><p>best: {stats.longestStreak} days</p></article></section>
+      <section className="content-grid"><article className="panel calendar-panel"><div className="panel-heading"><div><h2>Sales calendar</h2><p>Small steps, every day.</p></div><div className="month-nav"><button className="icon-button small" aria-label="Previous month" onClick={()=>setMonth(shiftMonth(month,-1))}><ChevronLeft size={17}/></button><span>{monthTitle(month)}</span><button className="icon-button small" aria-label="Next month" onClick={()=>setMonth(shiftMonth(month,1))}><ChevronRight size={17}/></button></div></div><Calendar month={month} daily={stats.dailyRevenue}/><div className="calendar-legend"><span><i className="legend-dot quiet"/> No sale</span><span><i className="legend-dot sold"/> Sale recorded</span></div></article>
+      <article className="panel settings-panel"><div className="panel-heading"><div><h2>Challenge dates</h2><p>Choose your runway.</p></div><span className="settings-mark"><Sparkles size={18}/></span></div><label className="field-label" htmlFor="start-date">START DATE</label><div className="date-input"><input id="start-date" type="date" max={saved.settings.targetDate} value={saved.settings.startDate} onChange={e=>updateSettings({startDate:e.target.value})}/><CalendarDays size={16}/></div><label className="field-label target-label" htmlFor="target-date">TARGET DATE</label><div className="date-input"><input id="target-date" type="date" value={saved.settings.targetDate} min={saved.settings.startDate} onChange={e=>updateSettings({targetDate:e.target.value})}/><CalendarDays size={16}/></div><div className="date-note"><span className="privacy-dot"/> Only sales in this window count toward your goal.</div></article></section>
+      <section className="panel history-panel"><div className="panel-heading history-heading"><div><h2>Sales history</h2><p>{eligible.length ? `${eligible.length} payment${eligible.length===1?'':'s'} recorded` : 'Your next win starts here.'}</p></div><button className="text-button" onClick={exportCsv} disabled={!eligible.length}>Export CSV <ArrowDownToLine size={15}/></button></div>{eligible.length ? <div className="table-wrap"><table><thead><tr><th>PAYMENT</th><th>BUSINESS</th><th>PLAN</th><th>REFERENCE</th><th className="amount-col">AMOUNT</th><th aria-label="Actions"/></tr></thead><tbody>{eligible.map(s=><tr key={s.id}><td><span className="sale-date"><i className="table-check"><Check size={11}/></i><span>{dateLabel(s.date)}</span></span></td><td className="business-cell">{s.business || '—'}</td><td><span className="plan-chip">{s.plan}</span></td><td className="ref-cell">{s.reference || '—'}</td><td className="amount-cell">{currency(s.amount)}</td><td><div className="row-actions"><button aria-label="Edit sale" onClick={()=>{setEditing(s);setModal('edit')}}><Pencil size={15}/></button><button aria-label="Delete sale" onClick={()=>removeSale(s)}><Trash2 size={15}/></button></div></td></tr>)}</tbody></table></div> : <div className="empty-state"><span className="empty-icon"><Activity size={19}/></span><strong>No sales yet</strong><p>Record your first payment and start building momentum.</p><button className="text-button" onClick={()=>setModal('add')}><Plus size={16}/> Add your first sale</button></div>}</section>
+      <footer className="footer"><span>Made for the long run <span>·</span> Nile</span><span>Your data stays on this device.</span></footer>
+    </main>
+    {modal && <SaleModal initial={editing} onClose={()=>{setModal(null);setEditing(null)}} onSave={saveSale}/>}
+    {toast && <div role="status" className="toast"><span className="toast-check"><Check size={14}/></span>{toast}<button aria-label="Dismiss" onClick={()=>setToast('')}><X size={15}/></button></div>}
+  </div>;
+}
+function shiftMonth(value: string, n: number) { const [y,m]=value.split('-').map(Number); const d=new Date(Date.UTC(y,m-1+n,1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}`; }
+function monthTitle(value: string) { const [y,m]=value.split('-').map(Number); return new Intl.DateTimeFormat('en-NG',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(y,m-1,1))); }
+function Calendar({month,daily}:{month:string;daily:Record<string,number>}) {
+  const [year,monthNum]=month.split('-').map(Number); const first=new Date(Date.UTC(year,monthNum-1,1)).getUTCDay(); const days=new Date(Date.UTC(year,monthNum,0)).getUTCDate();
+  const cells = Array.from({length:Math.ceil((first+days)/7)*7},(_,i)=>{const day=i-first+1;return day<1||day>days?null:`${month}-${String(day).padStart(2,'0')}`;});
+  return <div className="calendar-grid"><div className="weekdays">{['S','M','T','W','T','F','S'].map((d,i)=><span key={`${d}${i}`}>{d}</span>)}</div><div className="days-grid">{cells.map((date,i)=>{if(!date)return <span className="day-empty" key={`empty${i}`}/>;const amount=daily[date]??0;const todayFlag=date===today();return <div key={date} className={`day-cell ${amount?'has-sale':''} ${todayFlag?'today':''}`} title={amount?`${dateLabel(date)} · ${currency(amount)}`:dateLabel(date)}><span>{Number(date.slice(-2))}</span>{amount>0&&<small>{shortCurrency(amount)}</small>}</div>;})}</div></div>;
+}
+function SaleModal({initial,onClose,onSave}:{initial:Sale|null;onClose:()=>void;onSave:(sale:Sale)=>void}) {
+  const [amount,setAmount]=useState(initial?String(initial.amount):''); const [business,setBusiness]=useState(initial?.business??''); const [date,setDate]=useState(initial?.date??today()); const [plan,setPlan]=useState<Sale['plan']>(initial?.plan??'Starter'); const [reference,setReference]=useState(initial?.reference??''); const [error,setError]=useState('');
+  function submit(e:React.FormEvent) { e.preventDefault(); const numeric=Number(amount.replaceAll(',','')); if(!Number.isFinite(numeric)||numeric<=0){setError('Enter an amount greater than ₦0.');return;} if(!date){setError('Choose a payment date.');return;} onSave({id:initial?.id??crypto.randomUUID(),amount:numeric,business:business.trim()||undefined,date,plan,reference:reference.trim()||undefined,createdAt:initial?.createdAt??new Date().toISOString()}); }
+  return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}><section className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div className="modal-head"><div><div className="eyebrow"><span className="eyebrow-line"/> {initial?'UPDATE RECORD':'NEW PAYMENT'}</div><h2 id="modal-title">{initial?'Edit sale':'Add a sale'}</h2></div><button className="icon-button" aria-label="Close" onClick={onClose}><X size={19}/></button></div><form onSubmit={submit}><label className="form-label" htmlFor="amount">AMOUNT <span>NGN</span></label><div className="amount-input-wrap"><span>₦</span><input autoFocus id="amount" inputMode="decimal" placeholder="0" value={amount} onChange={e=>{setAmount(e.target.value);setError('')}} /></div><div className="quick-amounts">{[10_000,15_000,25_000].map(n=><button type="button" key={n} onClick={()=>setAmount(String(n))}>+ ₦{money(n)}</button>)}</div><label className="form-label" htmlFor="business">BUSINESS NAME <small>OPTIONAL</small></label><input className="form-input" id="business" placeholder="e.g. Cedar & Co." value={business} onChange={e=>setBusiness(e.target.value)}/><div className="form-two-col"><div><label className="form-label" htmlFor="payment-date">PAYMENT DATE</label><input className="form-input" id="payment-date" type="date" value={date} onChange={e=>setDate(e.target.value)}/></div><div><label className="form-label" htmlFor="plan">PLAN</label><select className="form-input" id="plan" value={plan} onChange={e=>setPlan(e.target.value as Sale['plan'])}>{['Starter','Growth','Premium','Other'].map(p=><option key={p}>{p}</option>)}</select></div></div><label className="form-label" htmlFor="reference">PAYMENT REFERENCE <small>OPTIONAL</small></label><input className="form-input" id="reference" placeholder="Transaction ID or note" value={reference} onChange={e=>setReference(e.target.value)}/>{error&&<p className="form-error">{error}</p>}<button className="save-button" type="submit">{initial?'Save changes':'Save payment'} <span>→</span></button><p className="modal-privacy"><span className="privacy-dot"/> Saved privately on this device.</p></form></section></div>;
+}
+
+createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
