@@ -1,7 +1,7 @@
 import { get, put } from '@vercel/blob';
 import { createHash } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { readSession } from './auth/_shared';
+import { readSession } from './auth/_shared.js';
 const MAX_BYTES = 1_000_000;
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {

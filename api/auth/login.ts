@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { FLOW_COOKIE, requireOAuthConfig, setCookie } from './_shared';
+import { FLOW_COOKIE, requireOAuthConfig, setCookie } from './_shared.js';
 
 export default function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'GET') return res.status(405).setHeader('Allow', 'GET').end();

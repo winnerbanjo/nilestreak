@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { cookies, FLOW_COOKIE, requireOAuthConfig, SESSION_COOKIE, setCookie, clearCookie, signSession } from './_shared';
+import { cookies, FLOW_COOKIE, requireOAuthConfig, SESSION_COOKIE, setCookie, clearCookie, signSession } from './_shared.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'GET') return res.status(405).setHeader('Allow', 'GET').end();
