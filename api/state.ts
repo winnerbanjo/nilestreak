@@ -1,12 +1,17 @@
 import { get, put } from '@vercel/blob';
+import { createHash } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-
-const PATH = 'nile/sales-state.json';
+import { readSession } from './auth/_shared';
 const MAX_BYTES = 1_000_000;
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+
+  const user = await readSession(req);
+  if (!user) return res.status(401).json({ error: 'Sign in to sync your private data.' });
+  // Hash the provider subject so it cannot influence a Blob pathname.
+  const PATH = `nile/users/${createHash('sha256').update(user.sub).digest('hex')}/state.json`;
 
   const origin = req.headers.origin;
   const host = req.headers.host;
@@ -43,12 +48,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   return res.status(405).json({ error: 'Method not allowed.' });
 }
 
-function isSavedState(value: unknown): value is { sales: unknown[]; settings: { startDate: string; targetDate: string } } {
+function isSavedState(value: unknown): value is { sales: unknown[]; expenses: unknown[]; settings: { startDate: string; targetDate: string } } {
   if (!value || typeof value !== 'object') return false;
   const state = value as Record<string, unknown>;
-  if (!Array.isArray(state.sales) || !state.settings || typeof state.settings !== 'object') return false;
+  if (!Array.isArray(state.sales) || !Array.isArray(state.expenses) || !state.settings || typeof state.settings !== 'object') return false;
   const settings = state.settings as Record<string, unknown>;
-  return typeof settings.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(settings.startDate)
+  const valid = typeof settings.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(settings.startDate)
     && typeof settings.targetDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(settings.targetDate)
-    && state.sales.every(sale => !!sale && typeof sale === 'object' && typeof (sale as Record<string, unknown>).id === 'string' && Number.isFinite((sale as Record<string, unknown>).amount) && typeof (sale as Record<string, unknown>).date === 'string');
+    && state.sales.every(sale => !!sale && typeof sale === 'object' && typeof (sale as Record<string, unknown>).id === 'string' && Number.isFinite((sale as Record<string, unknown>).amount) && typeof (sale as Record<string, unknown>).date === 'string')
+    && state.expenses.every(expense => !!expense && typeof expense === 'object' && typeof (expense as Record<string, unknown>).id === 'string' && Number.isSafeInteger((expense as Record<string, unknown>).amountKobo) && Number((expense as Record<string, unknown>).amountKobo) > 0 && typeof (expense as Record<string, unknown>).date === 'string' && typeof (expense as Record<string, unknown>).description === 'string' && typeof (expense as Record<string, unknown>).category === 'string');
+  if (!valid) return false;
+  const references = [...state.sales, ...state.expenses].map(record => (record as Record<string, unknown>).reference).filter((reference): reference is string => typeof reference === 'string' && !!reference.trim()).map(reference => reference.trim().toLocaleLowerCase());
+  return new Set(references).size === references.length;
 }

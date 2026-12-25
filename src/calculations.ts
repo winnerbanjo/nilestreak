@@ -3,7 +3,10 @@ export const MILESTONES = [1_000_000, 2_500_000, 5_000_000, 7_500_000, 10_000_00
 
 export type Sale = {
   id: string;
-  amount: number;
+  amount: number; // Whole or decimal NGN kept for older backups.
+  amountKobo?: number;
+  incomeType?: 'sales' | 'tip' | 'gift' | 'capital';
+  classification?: 'business' | 'personal';
   business?: string;
   date: string; // YYYY-MM-DD, deliberately timezone-free
   plan: 'Starter' | 'Growth' | 'Premium' | 'Other';
@@ -34,10 +37,11 @@ export function addDays(date: string, amount: number): string {
 }
 
 export function calculateDashboard(sales: Sale[], settings: Settings, today: string): DashboardStats {
-  const eligible = sales.filter(s => s.date >= settings.startDate && s.date <= settings.targetDate);
+  const eligible = sales.filter(s => s.date >= settings.startDate && s.date <= settings.targetDate && (!s.incomeType || s.incomeType === 'sales'));
+  const amountNgn = (sale: Sale) => (sale.amountKobo ?? Math.round(sale.amount * 100)) / 100;
   const dailyRevenue: Record<string, number> = {};
-  for (const sale of eligible) dailyRevenue[sale.date] = (dailyRevenue[sale.date] ?? 0) + sale.amount;
-  const collected = eligible.reduce((sum, sale) => sum + sale.amount, 0);
+  for (const sale of eligible) dailyRevenue[sale.date] = (dailyRevenue[sale.date] ?? 0) + amountNgn(sale);
+  const collected = eligible.reduce((sum, sale) => sum + amountNgn(sale), 0);
   const remaining = Math.max(0, TARGET - collected);
   const activeDay = today < settings.startDate ? settings.startDate : today;
   const daysRemaining = Math.max(0, dateOrdinal(settings.targetDate) - dateOrdinal(activeDay) + 1);

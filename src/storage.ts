@@ -1,53 +1,72 @@
 import type { Sale, Settings } from './calculations';
+import type { Expense } from './finance';
 export const STORE_KEY = 'nile-road-to-10m-v1';
 export type SavedState = {
   sales: Sale[];
+  expenses: Expense[];
   settings: Settings;
+  monthlyExpenseBudgetKobo?: number;
+  customCategories?: string[];
   celebrated?: number[];
   deletedIds?: string[];
+  deletedExpenseIds?: string[];
   updatedAt?: string;
   settingsUpdatedAt?: string;
 };
 export const currentYearDefaults = (year: number): Settings => ({ startDate: `${year}-01-01`, targetDate: `${year}-12-31` });
-export function readSaved(storage: Pick<Storage, 'getItem'>, fallback: Settings): SavedState {
+export function readSaved(storage: Pick<Storage, 'getItem'>, fallback: Settings, key = STORE_KEY): SavedState {
   try {
-    const raw = storage.getItem(STORE_KEY);
-    if (!raw) return { sales: [], settings: fallback, celebrated: [], deletedIds: [] };
+    const raw = storage.getItem(key);
+    if (!raw) return { sales: [], expenses: [], settings: fallback, celebrated: [], deletedIds: [], deletedExpenseIds: [], customCategories: [] };
     const parsed = JSON.parse(raw) as Partial<SavedState>;
-    return { sales: Array.isArray(parsed.sales) ? parsed.sales : [], settings: parsed.settings ?? fallback, celebrated: parsed.celebrated ?? [], deletedIds: parsed.deletedIds ?? [], updatedAt: parsed.updatedAt, settingsUpdatedAt: parsed.settingsUpdatedAt };
-  } catch { return { sales: [], settings: fallback, celebrated: [], deletedIds: [] }; }
+    return { sales: Array.isArray(parsed.sales) ? parsed.sales.map(sale => ({ ...sale, amountKobo: sale.amountKobo ?? Math.round(sale.amount * 100), incomeType: sale.incomeType ?? 'sales', classification: sale.classification ?? 'business' })) : [], expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [], settings: parsed.settings ?? fallback, monthlyExpenseBudgetKobo: parsed.monthlyExpenseBudgetKobo ?? 0, customCategories: parsed.customCategories ?? [], celebrated: parsed.celebrated ?? [], deletedIds: parsed.deletedIds ?? [], deletedExpenseIds: parsed.deletedExpenseIds ?? [], updatedAt: parsed.updatedAt, settingsUpdatedAt: parsed.settingsUpdatedAt };
+  } catch { return { sales: [], expenses: [], settings: fallback, monthlyExpenseBudgetKobo: 0, customCategories: [], celebrated: [], deletedIds: [], deletedExpenseIds: [] }; }
 }
-export function writeSaved(storage: Pick<Storage, 'setItem'>, value: SavedState): void {
-  storage.setItem(STORE_KEY, JSON.stringify(value));
+export function writeSaved(storage: Pick<Storage, 'setItem'>, value: SavedState, key = STORE_KEY): void {
+  storage.setItem(key, JSON.stringify(value));
 }
 
 const timestamp = (sale: Sale & { updatedAt?: string }) => sale.updatedAt ?? sale.createdAt;
 export function mergeSaved(a: SavedState, b: SavedState): SavedState {
   const deletedIds = [...new Set([...(a.deletedIds ?? []), ...(b.deletedIds ?? [])])];
-  const mergedSales = new Map<string, Sale>();
-  for (const sale of [...a.sales, ...b.sales]) {
-    const current = mergedSales.get(sale.id);
-    if (!current || timestamp(sale as Sale & { updatedAt?: string }) >= timestamp(current as Sale & { updatedAt?: string })) mergedSales.set(sale.id, sale);
-  }
+  const deletedExpenseIds = [...new Set([...(a.deletedExpenseIds ?? []), ...(b.deletedExpenseIds ?? [])])];
+  const mergeById = <T extends { id: string; createdAt: string; updatedAt?: string }>(left: T[], right: T[]) => {
+    const values = new Map<string, T>();
+    for (const value of [...left, ...right]) {
+      const previous = values.get(value.id);
+      if (!previous || (value.updatedAt ?? value.createdAt) >= (previous.updatedAt ?? previous.createdAt)) values.set(value.id, value);
+    }
+    return [...values.values()];
+  };
+  const sales = mergeById(a.sales, b.sales).filter(sale => !deletedIds.includes(sale.id));
+  const expenses = mergeById(a.expenses ?? [], b.expenses ?? []).filter(expense => !deletedExpenseIds.includes(expense.id));
   const aSettingsAt = a.settingsUpdatedAt ?? '';
   const bSettingsAt = b.settingsUpdatedAt ?? '';
   const settings = bSettingsAt >= aSettingsAt ? b.settings : a.settings;
-  const referenceOwners = new Set<string>();
-  const sales = [...mergedSales.values()]
-    .filter(sale => !deletedIds.includes(sale.id))
-    .sort((left, right) => timestamp(right as Sale & { updatedAt?: string }).localeCompare(timestamp(left as Sale & { updatedAt?: string })))
-    .filter(sale => {
-      const reference = sale.reference?.trim().toLowerCase();
-      if (!reference) return true;
-      if (referenceOwners.has(reference)) return false;
-      referenceOwners.add(reference);
+  const uniqueByReference = <T extends { reference?: string; updatedAt?: string; createdAt: string }>(items: T[]) => {
+    const owners = new Set<string>();
+    return [...items].sort((left,right)=>(right.updatedAt ?? right.createdAt).localeCompare(left.updatedAt ?? left.createdAt)).filter(item => {
+      const key = item.reference?.trim().toLowerCase();
+      if (!key) return true;
+      if (owners.has(key)) return false;
+      owners.add(key);
       return true;
     });
+  };
+  const combinedRecords = uniqueByReference([...sales, ...expenses].sort((left,right)=>(right.updatedAt ?? right.createdAt).localeCompare(left.updatedAt ?? left.createdAt)));
+  const survivingIds = new Set(combinedRecords.map(item => item.id));
+  const mergedSales = sales.filter(item => survivingIds.has(item.id));
+  const mergedExpenses = expenses.filter(item => survivingIds.has(item.id));
+  const budgetSource = (b.settingsUpdatedAt ?? '') >= (a.settingsUpdatedAt ?? '') ? b : a;
   return {
-    sales,
+    sales: mergedSales,
+    expenses: mergedExpenses,
     settings,
+    monthlyExpenseBudgetKobo: budgetSource.monthlyExpenseBudgetKobo ?? 0,
+    customCategories: [...new Set([...(a.customCategories ?? []), ...(b.customCategories ?? [])])],
     celebrated: [...new Set([...(a.celebrated ?? []), ...(b.celebrated ?? [])])],
     deletedIds,
+    deletedExpenseIds,
     updatedAt: [a.updatedAt, b.updatedAt].filter(Boolean).sort().pop(),
     settingsUpdatedAt: aSettingsAt >= bSettingsAt ? a.settingsUpdatedAt : b.settingsUpdatedAt,
   };
